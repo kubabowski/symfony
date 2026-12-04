@@ -25,6 +25,18 @@ class Przelewy24Service
                 ? 'https://sandbox.przelewy24.pl/api/v1/'
                 : 'https://secure.przelewy24.pl/api/v1/',
         ]);
+
+        $this->logger->info('Przelewy24: service initialized', [
+            'sandbox' => $this->sandbox,
+            'merchantId' => $this->merchantId,
+            'posId' => $this->posId,
+            'apiKeyLength' => strlen($this->apiKey),
+            'apiKeyPreview' => substr($this->apiKey, 0, 4) . '...' . substr($this->apiKey, -4),
+            'crcKeyLength' => strlen($this->crcKey),
+            'baseUri' => $this->sandbox
+                ? 'https://sandbox.przelewy24.pl/api/v1/'
+                : 'https://secure.przelewy24.pl/api/v1/',
+        ]);
     }
 
     public function getPaymentPageBaseUrl(): string
@@ -70,13 +82,26 @@ class Przelewy24Service
             ]),
         ];
 
+        $this->logger->info('Przelewy24: sending transaction/register request', [
+            'payload' => $payload,
+        ]);
+
         $response = $this->client->request('POST', 'transaction/register', ['json' => $payload]);
         $data = $response->toArray(false);
+
+        $this->logger->info('Przelewy24: transaction/register response', [
+            'statusCode' => $response->getStatusCode(),
+            'response' => $data,
+        ]);
 
         if (!isset($data['data']['token'])) {
             $message = $data['error'] ??
                 $data['message'] ??
                 json_encode($data);
+
+            $this->logger->error('Przelewy24: transaction/register failed', [
+                'response' => $data,
+            ]);
 
             throw new \RuntimeException($message);
         }
@@ -95,6 +120,10 @@ class Przelewy24Service
      */
     public function verifyWebhook(array $payload): bool
     {
+        $this->logger->info('Przelewy24: incoming webhook payload', [
+            'payload' => $payload,
+        ]);
+
         if (!isset($payload['sessionId'], $payload['orderId'], $payload['amount'], $payload['currency'], $payload['sign'])) {
             $this->logger->warning('Przelewy24 webhook: missing required fields', ['payload' => $payload]);
             return false;
@@ -109,7 +138,11 @@ class Przelewy24Service
         ]);
 
         if (!hash_equals($expectedSign, $payload['sign'])) {
-            $this->logger->warning('Przelewy24 webhook: signature mismatch', ['sessionId' => $payload['sessionId']]);
+            $this->logger->warning('Przelewy24 webhook: signature mismatch', [
+                'sessionId' => $payload['sessionId'],
+                'expectedSign' => $expectedSign,
+                'receivedSign' => $payload['sign'],
+            ]);
             return false;
         }
 
@@ -123,9 +156,18 @@ class Przelewy24Service
             'sign' => $expectedSign,
         ];
 
+        $this->logger->info('Przelewy24: sending transaction/verify request', [
+            'payload' => $verifyPayload,
+        ]);
+
         // Note: check current P24 docs — verify has historically been PUT on /transaction/verify.
         $response = $this->client->request('PUT', 'transaction/verify', ['json' => $verifyPayload]);
         $data = $response->toArray(false);
+
+        $this->logger->info('Przelewy24: transaction/verify response', [
+            'statusCode' => $response->getStatusCode(),
+            'response' => $data,
+        ]);
 
         return ($data['data']['status'] ?? null) === 'success';
     }
